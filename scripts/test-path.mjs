@@ -13,11 +13,14 @@ const bundle = await rollup({
 		}),
 	],
 });
-const { output } = await bundle.generate({ format: "es" });
-await bundle.close();
-const paths = await import(
-	`data:text/javascript;base64,${Buffer.from(output[0].code).toString("base64")}`
-);
+const load = async (built) => {
+	const { output } = await built.generate({ format: "es" });
+	await built.close();
+	return import(
+		`data:text/javascript;base64,${Buffer.from(output[0].code).toString("base64")}`
+	);
+};
+const paths = await load(bundle);
 
 const targets = [
 	[String.prototype, "startsWith"],
@@ -68,3 +71,34 @@ assert.deepEqual(result, {
 console.log(
 	"mount containment survives string and array prototype replacement"
 );
+
+// The `path` module is the program's to change, and `fs` has to resolve paths regardless.
+const { normalizePath } = await load(
+	await rollup({
+		input: path.join(root, "src/worker/node/fs/util.ts"),
+		plugins: [
+			{
+				name: "node-builtins",
+				resolveId: (id) =>
+					({
+						"../buffer": { id: "node:buffer", external: true },
+						"node-core:path": { id: "node:path", external: true },
+					})[id],
+			},
+			typescript({
+				tsconfig: path.join(root, "tsconfig.worker.json"),
+				declaration: false,
+			}),
+		],
+	})
+);
+const { resolve } = path;
+try {
+	path.resolve = (...parts) => parts.at(-1);
+	assert.equal(normalizePath("/a/./b//c/../d/"), "/a/b/d");
+	assert.equal(normalizePath("/tmp/../../x"), "/x");
+	assert.equal(normalizePath("x/../y"), "/y");
+} finally {
+	path.resolve = resolve;
+}
+console.log("fs path resolution survives a replaced path.resolve");
