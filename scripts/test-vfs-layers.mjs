@@ -22,5 +22,38 @@ await a.writeFile('/project/shared','edited');assert(be.includes('/project/share
 const snapshot=base.createLayer();a.copyLocalTo(snapshot);assert.equal(text(await snapshot.readFile('/$bunfs/root/data')),'updated');await snapshot.writeFile('/$bunfs/root/data','copy');assert.equal(text(await a.readFile('/$bunfs/root/data')),'updated');
 let seq=1;const call=async(vfs,op)=>{const out=await vfs.handleFrame(packRequest(2,seq++,{ctx:{syscall:op.op},...op}),'test');const decoded=decodeFrame(out.frame);if(!decoded.header.result.ok)throw Object.assign(new Error(decoded.header.result.error.message),decoded.header.result.error);return {value:decoded.header.result.value,parts:decoded.parts};};
 const locked=await Promise.allSettled([call(a,{op:'open',path:'/project/index.lock',flags:'wx'}),call(b,{op:'open',path:'/project/index.lock',flags:'wx'})]);assert.equal(locked.filter(x=>x.status==='fulfilled').length,1);assert.equal(locked.find(x=>x.status==='rejected').reason.code,'EEXIST');
+// Frames can carry any spelling of a path; each has to land where its canonical form does.
+const enc=new TextEncoder();
+const send=async(vfs,op,...parts)=>{const out=await vfs.handleFrame(packRequest(2,seq++,{ctx:{syscall:op.op},...op},parts),'test');const {header,parts:bytes}=decodeFrame(out.frame);if(!header.result.ok)throw Object.assign(new Error(header.result.error.message),header.result.error);return bytes[0]?text(bytes[0]):header.result.value;};
+const host=new NodeVfs();
+host.mountMemory('/work').write([{path:'ro/policy',data:'under'},{path:'private/note',data:'under'},{path:'private/masked',data:'under'},{path:'data',data:'old'}]);
+host.mountMemory('/work/ro',{readOnly:true}).write([{path:'policy',data:'mounted'}]);
+const layer=host.createLayer();
+layer.mountMemory('/work/private').write([{path:'note',data:'mounted'}]);
+for(const spelling of ['/work/./ro/policy','/work//ro/policy','//work/ro/policy','work/ro/policy','/work/x/../ro/policy']){
+	assert.equal(await send(layer,{op:'readFile',path:spelling}),'mounted',spelling);
+	await assert.rejects(send(host,{op:'writeFile',path:spelling},enc.encode('changed')),{code:'EROFS'},spelling);
+	await assert.rejects(send(host,{op:'rm',path:spelling,recursive:false,force:false}),{code:'EROFS'},spelling);
+	await assert.rejects(send(host,{op:'open',path:spelling,flags:'w'}),{code:'EROFS'},spelling);
+	await assert.rejects(send(host,{op:'copyFile',from:'/work/data',to:spelling,overwrite:true}),{code:'EROFS'},spelling);
+	await assert.rejects(send(host,{op:'rename',from:'/work/data',to:spelling}),{code:'EROFS'},spelling);
+}
+await assert.rejects(send(host,{op:'mkdtemp',prefix:'/work/./ro/tmp-'}),{code:'EROFS'});
+assert.match(await send(host,{op:'mkdtemp',prefix:'/tmp/'}),/^\/tmp\/\w{6}$/);
+assert.match(await send(host,{op:'mkdtemp',prefix:'/tmp/.'}),/^\/tmp\/\.\w{6}$/);
+for(const spelling of ['/work/./private/note','/work//private/note','/work/private/../private/note'])assert.equal(await send(layer,{op:'readFile',path:spelling}),'mounted',spelling);
+const listed=(await send(layer,{op:'readdir',path:'/work/',opts:{recursive:true}})).entries.map(e=>e.path);
+assert(listed.includes('/work/private/note'));assert(!listed.includes('/work/private/masked'));
+await send(layer,{op:'mkdir',path:'/tmp/../beside',recursive:true});assert.equal((await host.stat('/beside')).isDir,true);
+assert.deepEqual((await host.readdir('/tmp')).entries.filter(e=>e.name==='..'),[]);
+// Slow enough that both opens would look before either creates.
+const slow=new Map();const missing=()=>Object.assign(new Error('missing'),{code:'ENOENT'});
+host.mount('/slow',{name:'slow',stat:async(_,p)=>{const found=slow.has(path.posix.normalize(p));await new Promise(r=>setTimeout(r,20));if(!found)throw missing();return {path:p,name:path.posix.basename(p),isDir:false,size:0};},writeFile:async(_,p,data)=>{slow.set(path.posix.normalize(p),data);}});
+const raced=await Promise.allSettled([send(host,{op:'open',path:'/slow/index.lock',flags:'wx'}),send(layer,{op:'open',path:'/slow/./index.lock',flags:'wx'})]);
+assert.equal(raced.filter(x=>x.status==='fulfilled').length,1);assert.equal(raced.find(x=>x.status==='rejected').reason.code,'EEXIST');
+const {fd}=await send(host,{op:'open',path:'/work/data',flags:'r+'});await send(host,{op:'fdWrite',fd,position:0},enc.encode('new'));
+assert.equal(await send(layer,{op:'readFile',path:'/work//data'}),'new');
+await assert.rejects(send(host,{op:'stat',path:7}),{code:'EINVAL'});
+layer.dispose();host.dispose();
 for(const v of [nested,snapshot,a,b,view,ro])v.dispose();assert.equal(text(await base.readFile('/project/shared')),'edited');base.dispose();
-console.log('VFS layers: isolation, nesting, live mounts, pass-through, read-only shadows, events, snapshots, exclusive creation');
+console.log('VFS layers: isolation, nesting, live mounts, pass-through, read-only shadows, events, snapshots, exclusive creation, path spellings');

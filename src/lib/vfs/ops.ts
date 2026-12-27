@@ -18,7 +18,7 @@
 // transport.
 
 import { fsError } from "../../vfs/errno";
-import { join } from "../../vfs/path";
+import { join, resolveFrom } from "../../vfs/path";
 import type { WireCtx } from "../../vfs/entry";
 import type { Facade } from "./facade";
 
@@ -116,7 +116,7 @@ export async function mkdtemp(
 	ctx: WireCtx,
 	prefix: string
 ): Promise<string> {
-	const path = prefix + randomTempSuffix();
+	const path = resolveFrom("/", prefix + randomTempSuffix());
 	await fs.mkdir({ ...ctx, syscall: "mkdir" }, path, { recursive: false });
 	return path;
 }
