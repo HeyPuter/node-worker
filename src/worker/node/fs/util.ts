@@ -1,4 +1,7 @@
 import nodeBuffer from "../buffer";
+// Only for evaluation order: it loads node's fs utils, which extend a class from ./classes.ts, and
+// that file imports this one first.
+import "../path";
 import { CWD } from "../../state";
 import { ERRNO, formatFsMessage } from "../../../wire/error";
 import { resolveFrom } from "../../../vfs/path";
