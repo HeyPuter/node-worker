@@ -13,8 +13,8 @@
 // Deliberately NOT here: argument coercion and node's classes, which stay in the worker
 // with the `fs` surface, and anything that reads the cwd. Every path reaching this file is
 // already absolute and normalized — the worker resolves against its own `process.cwd()`
-// before the call crosses, which is also the containment guarantee the mount layer relies
-// on.
+// before the call crosses, and ./dispatch.ts normalizes what arrives, which is the containment
+// guarantee the mount layer relies on.
 
 import { fsError } from "../../vfs/errno";
 import { basename, under } from "../../vfs/path";

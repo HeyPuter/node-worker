@@ -20,7 +20,9 @@ import { encodeReply, type DispatchResult } from "../../wire/router";
 import type { PuterFsEvent } from "../../wire/events";
 import type { VfsCall, VfsRequest } from "../../wire/fs";
 import type { WireReply } from "../../wire/message";
+import { fsError } from "../../vfs/errno";
 import { parseOpenFlags } from "../../vfs/flags";
+import { resolveFrom } from "../../vfs/path";
 import type { MountTable } from "./mounts";
 import type { Facade } from "./facade";
 import type { HandleRegistry } from "./handles";
@@ -137,7 +139,7 @@ export async function handleFrame(
 
 	let answer: Answer;
 	try {
-		answer = await perform(deps, request.call, parts);
+		answer = await perform(deps, resolvePaths(request.call), parts);
 	} catch (err) {
 		const failed = reply(
 			{
@@ -163,6 +165,27 @@ export async function handleFrame(
 	// for cannot happen anyway — the op is async-only, and only the sync path retries.
 	if (!answer.transfer) remember(deps.replies, deps.sid, seq, ok);
 	return { frame: ok, transfer: answer.transfer };
+}
+
+/**
+ * `call` with its paths absolute and canonical, as the mount table, the facade and the handle
+ * registry match on them. The worker resolves them too, but the program it runs can change how,
+ * so this side does not rely on it. `mkdtemp`'s prefix is only part of a path; ./ops.ts resolves
+ * it once the suffix is on.
+ */
+function resolvePaths(call: VfsCall): VfsCall {
+	const resolved = { ...call } as {
+		path?: unknown;
+		from?: unknown;
+		to?: unknown;
+	};
+	for (const key of ["path", "from", "to"] as const) {
+		const given = resolved[key];
+		if (given === undefined) continue;
+		if (typeof given !== "string") throw fsError("EINVAL", ctxOf(call));
+		resolved[key] = resolveFrom("/", given);
+	}
+	return resolved as VfsCall;
 }
 
 function ctxOf(

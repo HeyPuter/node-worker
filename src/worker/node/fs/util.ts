@@ -1,7 +1,10 @@
 import nodeBuffer from "../buffer";
-import nodePath from "../path";
+// Only for evaluation order: it loads node's fs utils, which extend a class from ./classes.ts, and
+// that file imports this one first.
+import "../path";
 import { CWD } from "../../state";
 import { ERRNO, formatFsMessage } from "../../../wire/error";
+import { resolveFrom } from "../../../vfs/path";
 
 // The entry shape is shared with the host and the service worker now (see
 // ../../../vfs/entry.ts), but it is re-exported from here because ~15 modules import
@@ -265,18 +268,17 @@ export function toPathString(path: string | Buffer | URL | number): string {
 //     in-memory tree would happily create a node literally named "..". Providers
 //     must never see one.
 //
-// `path.resolve` collapses all three, and `resolve("/", "../x")` is `/x`, so no
+// `resolveFrom` collapses all three, and `resolveFrom("/", "../x")` is `/x`, so no
 // path can escape the root — which is the containment guarantee the mount layer
-// relies on.
+// relies on. It is used rather than node's `path.resolve` because a program can
+// replace that one.
 //
-// The leading "/" is load-bearing rather than decorative. `path.resolve` falls back
-// to `process.cwd()` when its accumulated result isn't absolute, and `process.cwd()`
-// returns `CWD` — so a relative `CWD` (reachable through `process.chdir`, which
-// forwards unvalidated) would otherwise produce a relative answer. Anchoring here
-// means `CWD` can be anything and the result is still absolute, which is why
-// `state.ts` gets to stay a leaf module with no imports of its own.
+// The leading "/" is load-bearing rather than decorative: `CWD` can be relative
+// (`process.chdir` forwards unvalidated), and anchoring here keeps the result
+// absolute anyway, which is why `state.ts` gets to stay a leaf module with no
+// imports of its own.
 export function normalizePath(path: string | Buffer | URL | number): string {
-	return nodePath.resolve("/", CWD, toPathString(path));
+	return resolveFrom("/", CWD, toPathString(path));
 }
 
 // Builds a Node-style fs error (code/errno/syscall/path) for cases where there
